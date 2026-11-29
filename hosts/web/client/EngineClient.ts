@@ -33,8 +33,9 @@ export interface EngineSnapshot {
     playSlot: number
     playTrack: number
     playhead: number
-    names: string[]
-    missing: boolean[]
+    // The registry's own arrays: the same ones until a track is added or removed.
+    names: readonly string[]
+    missing: readonly boolean[]
     peak: number
 }
 

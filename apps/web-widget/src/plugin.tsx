@@ -111,6 +111,7 @@ export const beatality = {
                 container.removeEventListener('drop', onDrop)
                 drops.clear()
                 render(null, container)
+                presenter.dispose()
                 core.dispose()
             },
         }

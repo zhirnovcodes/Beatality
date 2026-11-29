@@ -1,6 +1,7 @@
-import type { EngineClient } from '../../hosts/web/client/EngineClient'
+import type { EngineClient, EngineSnapshot } from '../../hosts/web/client/EngineClient'
 import { sampleBpm, warpModes, type SampleSettings } from '../../hosts/web/pack'
 import type { WebViewModel } from '../../viewmodels/web/WebViewModel'
+import { LatestPerFrame } from '../../viewmodels/web/LatestPerFrame'
 import { SampleBufferPresenter, type TrackEdit } from './SampleBufferPresenter'
 import { SampleBufferView } from '../../views/web/SampleBufferView'
 
@@ -64,8 +65,10 @@ const skinRow = { width: 424, height: 28, offset: 0, chrome: false }
 
 // Turns control actions into client calls, and snapshots into the view model.
 export class WebPresenter {
-    private playSlot = -1
-    private playTrack = -1
+    // Snapshots come faster than frames. Only the newest one is shown, once per frame.
+    private readonly frames: LatestPerFrame<EngineSnapshot>
+    // The grid cell lit as playing. A playhead move only moves this one.
+    private litCell: Element | null = null
     // Rows whose sample controls are on the page. The first is the one WARP steps from.
     private selected: readonly number[] = []
     private builtColumns = -1
@@ -133,21 +136,27 @@ export class WebPresenter {
             setChaos: (chaos) => void this.perform(() => this.client.setChaos(chaos)),
         })
         client.onControls = (controls) => model.adoptControls(controls)
-        client.onSnapshot = (snapshot) => {
-            this.playSlot = snapshot.playing ? snapshot.playSlot : -1
-            this.playTrack = snapshot.playing ? snapshot.playTrack : -1
+        this.frames = new LatestPerFrame((snapshot) =>
             model.show({
                 names: snapshot.names,
                 missing: snapshot.missing,
                 playing: snapshot.playing,
                 sliceExp: snapshot.sliceExp,
                 playhead: snapshot.playhead,
-            })
-            this.markPlaying()
-        }
+                playSlot: snapshot.playing ? snapshot.playSlot : -1,
+                playTrack: snapshot.playing ? snapshot.playTrack : -1,
+            }),
+        )
+        client.onSnapshot = (snapshot) => this.frames.push(snapshot)
         client.onError = (message) => model.fail(message)
         model.subscribe(() => this.sync())
+        model.play.subscribe(() => this.markPlaying())
         this.sync()
+    }
+
+    // The plugin was closed. A snapshot waiting for its frame is dropped.
+    dispose() {
+        this.frames.dispose()
     }
 
     // The rows whose sample controls are on the page. Empty when none.
@@ -554,12 +563,25 @@ export class WebPresenter {
         for (let index = 0; index < items.length; index++) {
             const row = items[index]
             row.setAttribute('aria-selected', this.selected.includes(index) ? 'true' : 'false')
-            const playingCol = index === this.playTrack && this.playSlot >= 0 && this.playSlot < cols ? this.playSlot : -1
             const cells = row.querySelectorAll('.cell')
             for (let column = 0; column < cells.length; column++) {
-                cells[column].classList.toggle('playing', column === playingCol)
+                cells[column].classList.remove('playing')
             }
         }
+        this.litCell = null
+        this.lightCell(cols)
+    }
+
+    // Moves the playing mark from the cell that had it to the one heard now.
+    private lightCell(cols: number) {
+        const { playSlot, playTrack } = this.model.play
+        const cell = playSlot >= 0 && playSlot < cols ? (this.list.children[playTrack]?.querySelectorAll('.cell')[playSlot] ?? null) : null
+        if (cell === this.litCell) {
+            return
+        }
+        this.litCell?.classList.remove('playing')
+        cell?.classList.add('playing')
+        this.litCell = cell
     }
 
     private editSelected(patch: Partial<TrackEdit>) {
@@ -714,15 +736,17 @@ export class WebPresenter {
     }
 
     private markPlaying() {
+        const { playSlot, playTrack } = this.model.play
         const sliceBeats = 2 ** this.model.sliceExp
         for (let index = 0; index < this.model.tracks.length; index++) {
             const row = this.rowAt(index)
             if (!row) {
                 continue
             }
-            const heard = this.playSlot >= 0 && index === this.playTrack
-            row.presenter.setPlayhead(heard ? this.playSlot * sliceBeats : -1)
+            const heard = playSlot >= 0 && index === playTrack
+            row.presenter.setPlayhead(heard ? playSlot * sliceBeats : -1)
         }
+        this.lightCell(this.columns())
     }
 
     private async append(files: File[]) {

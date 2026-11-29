@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { PlayState } from '../../../viewmodels/web/PlayState'
 import type { WebViewModel } from '../../../viewmodels/web/WebViewModel'
 import './ui/skin/skin.css'
 import './widget.css'
@@ -49,6 +50,24 @@ export function Widget({
 
     useEffect(() => model.subscribe(() => setTick((tick) => tick + 1)), [model])
     useEffect(() => listenSelection(setSelection), [listenSelection])
+    // Off-screen, the playhead keeps its place without drawing. A covered window still counts as seen.
+    useEffect(() => {
+        const root = skin.current
+        if (!root || typeof IntersectionObserver === 'undefined') {
+            return
+        }
+        const observer = new IntersectionObserver((entries) => {
+            const entry = entries[entries.length - 1]
+            if (entry) {
+                model.play.setVisible(entry.isIntersecting)
+            }
+        })
+        observer.observe(root)
+        return () => {
+            observer.disconnect()
+            model.play.setVisible(true)
+        }
+    }, [model])
     useEffect(() => setSplitAsking(false), [selection])
     useEffect(() => {
         const root = skin.current
@@ -511,20 +530,7 @@ export function Widget({
                             </div>
                         </div>
 
-                        <div className="seek" role="meter" aria-label="Playhead position" aria-valuemin={0} aria-valuemax={1}>
-                            <div className="band" />
-                            <div className="head" />
-                            <input
-                                type="range"
-                                min={0}
-                                max={1}
-                                step={0.001}
-                                value={model.playhead}
-                                disabled
-                                tabIndex={-1}
-                                aria-label="Playhead position"
-                            />
-                        </div>
+                        <Seek play={model.play} />
                     </div>
                     <div className="case" />
                     <div className="controls">
@@ -1314,6 +1320,35 @@ function snapTo(value: number, min: number, max: number, target: number): number
         return target
     }
     return value
+}
+
+// The playhead line. It listens to the play state alone, so a playhead move re-renders only this.
+function Seek({ play }: { play: PlayState }) {
+    const [, setTick] = useState(0)
+    const input = useRef<HTMLInputElement>(null)
+    useEffect(() => play.subscribe(() => setTick((tick) => tick + 1)), [play])
+    useLayoutEffect(() => {
+        if (input.current) {
+            placeThumb(input.current)
+        }
+    })
+    return (
+        <div className="seek" role="meter" aria-label="Playhead position" aria-valuemin={0} aria-valuemax={1}>
+            <div className="band" />
+            <div className="head" />
+            <input
+                ref={input}
+                type="range"
+                min={0}
+                max={1}
+                step={0.001}
+                value={play.playhead}
+                disabled
+                tabIndex={-1}
+                aria-label="Playhead position"
+            />
+        </div>
+    )
 }
 
 function placeThumb(input: HTMLInputElement) {

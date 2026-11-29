@@ -33,8 +33,9 @@ export class TrackRegistry {
         return this.names.length
     }
 
-    list(): string[] {
-        return this.names.slice()
+    // The same array until a track is added or removed, so the page can compare by identity.
+    list(): readonly string[] {
+        return this.names
     }
 
     wave(index: number): TrackWave | null {
@@ -45,8 +46,8 @@ export class TrackRegistry {
         return this.missing[index] ?? false
     }
 
-    missingList(): boolean[] {
-        return this.missing.slice()
+    missingList(): readonly boolean[] {
+        return this.missing
     }
 
     playAt(index: number): SampleSettings | null {
@@ -68,18 +69,19 @@ export class TrackRegistry {
         if (this.names.length >= TrackRegistry.capacity) {
             return null
         }
-        this.names.push(name)
+        // names and missing are handed out by list(); a change makes a new array.
+        this.names = [...this.names, name]
         this.waves.push(wave)
-        this.missing.push(missing)
+        this.missing = [...this.missing, missing]
         this.plays.push(play)
         this.files.push(file)
         return this.nextId++
     }
 
     removeAt(index: number): void {
-        this.names.splice(index, 1)
+        this.names = this.names.filter((_, at) => at !== index)
         this.waves.splice(index, 1)
-        this.missing.splice(index, 1)
+        this.missing = this.missing.filter((_, at) => at !== index)
         this.plays.splice(index, 1)
         this.files.splice(index, 1)
     }

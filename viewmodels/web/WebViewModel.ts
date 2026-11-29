@@ -1,4 +1,5 @@
 import { chaosTriggerNames, type PackDocument } from '../../hosts/web/pack'
+import { PlayState, type PlayPosition } from './PlayState'
 
 export interface TrackRow {
     name: string
@@ -127,14 +128,12 @@ export interface ViewActions {
     setChaos: (chaos: ChaosState) => void
 }
 
-export interface ViewState {
-    names: string[]
-    missing?: boolean[]
+export interface ViewState extends PlayPosition {
+    names: readonly string[]
+    missing?: readonly boolean[]
     playing: boolean
     // Null keeps the slice the page already shows.
     sliceExp: number | null
-    // 0 at the start of the loop, just under 1 at the end.
-    playhead: number
 }
 
 export interface SliceChoice {
@@ -194,7 +193,8 @@ function fitSlice(exponent: number, loopBeats: number): number {
 export class WebViewModel {
     tracks: TrackRow[] = []
     playing = false
-    playhead = 0
+    // The playhead and the heard slot. They move every frame and have their own listeners.
+    readonly play = new PlayState()
     error = ''
     bpm = 120
     // The host's tempo. While bpmSync is on, the engine plays this instead of bpm.
@@ -243,6 +243,9 @@ export class WebViewModel {
 
     private actions: ViewActions | null = null
     private listeners = new Set<() => void>()
+    // The arrays show() last saw. The client hands the same ones until a track changes.
+    private shownNames: readonly string[] | null = null
+    private shownMissing: readonly boolean[] | undefined = undefined
 
     subscribe(listener: () => void): () => void {
         this.listeners.add(listener)
@@ -946,24 +949,28 @@ export class WebViewModel {
         })
     }
 
+    // The tracks, playing and the slice notify the page. The playhead only notifies play.
     show(state: ViewState) {
-        const tracks = state.names.map((name, index) => ({ name, missing: state.missing?.[index] ?? false }))
         const sliceExp = fitSlice(state.sliceExp ?? this.sliceExp, this.loopBeats)
-        const playhead = unit(state.playhead)
+        const sameLists = state.names === this.shownNames && state.missing === this.shownMissing
         const sameTracks =
-            tracks.length === this.tracks.length &&
-            tracks.every((track, i) => track.name === this.tracks[i].name && track.missing === this.tracks[i].missing)
+            sameLists ||
+            (state.names.length === this.tracks.length &&
+                state.names.every((name, i) => name === this.tracks[i].name && (state.missing?.[i] ?? false) === this.tracks[i].missing))
+        this.shownNames = state.names
+        this.shownMissing = state.missing
         const same = sameTracks && this.playing === state.playing && this.sliceExp === sliceExp
-        if (same && this.playhead === playhead) {
+        // Set first, so the page's own render reads the current position.
+        this.play.set({ playhead: unit(state.playhead), playSlot: state.playSlot, playTrack: state.playTrack })
+        if (same) {
             return
         }
-        if (!same) {
-            this.tracks = tracks
-            this.playing = state.playing
-            this.sliceExp = sliceExp
-            this.error = ''
+        if (!sameTracks) {
+            this.tracks = state.names.map((name, index) => ({ name, missing: state.missing?.[index] ?? false }))
         }
-        this.playhead = playhead
+        this.playing = state.playing
+        this.sliceExp = sliceExp
+        this.error = ''
         this.notify()
     }
 
