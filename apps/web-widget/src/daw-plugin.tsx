@@ -243,6 +243,7 @@ const factory: PluginFactory = {
                 releaseStyles = null
                 listeners.clear()
                 stopParameters()
+                presenter.dispose()
                 core.dispose()
             },
         }
